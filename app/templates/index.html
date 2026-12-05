@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% block content %}
+{% set f = values %}
+
+<section class="hero">
+  <h1>从冷库取出一段录像的原始字节</h1>
+  <p class="muted">
+    样例录像 <code>{{ archive.video_path.name }}</code>（{{ archive.video_size | round }} 字节 ≈
+    {{ '%.2f'|format(archive.video_size / 1048576) }} MiB）只读落盘，按
+    <b>{{ archive.stripe_count }}</b> 个条带存储；每条带含
+    <b>2 份数据片 + 1 份 XOR 校验片</b>，片长 {{ archive.shard_size }} 字节（64 KiB），
+    每片均有 SHA-256 摘要。填写字节区间与取回策略即可发起排障取回。
+  </p>
+</section>
+
+{% if error %}
+<div class="alert alert-error" role="alert">
+  <b>参数校验失败：</b>{{ error }}
+</div>
+{% endif %}
+
+<div class="grid-two">
+  <section class="card">
+    <h2>取回请求</h2>
+    <form method="post" action="{{ url_for('submit_form') }}" id="retrieve-form" class="form">
+      <fieldset>
+        <legend>① 字节区间（相对样例录像，左闭右开）</legend>
+        <div class="row">
+          <label class="field">
+            <span>起始字节 start</span>
+            <input type="number" name="start" id="start" required min="0" max="{{ archive.video_size }}" step="1"
+                   value="{{ f.get('start') if f and f.get('start') else '65536' }}">
+          </label>
+          <span class="range-sep">→</span>
+          <label class="field">
+            <span>结束字节 end（不含）</span>
+            <input type="number" name="end" id="end" required min="1" max="{{ archive.video_size }}" step="1"
+                   value="{{ f.get('end') if f and f.get('end') else '458752' }}">
+          </label>
+        </div>
+        <p class="hint">录像共 {{ archive.video_size }} 字节；条带大小 {{ archive.stripe_size }} 字节
+          = 2 × {{ archive.shard_size }}。默认区间正好跨 4 个条带、6 个数据片。</p>
+        <div class="presets" id="presets">
+          <button type="button" class="btn btn-ghost btn-sm"
+                  data-preset="cross">跨条带读取（6 片）</button>
+          <button type="button" class="btn btn-ghost btn-sm"
+                  data-preset="rebuild">坏片重建（3 读）</button>
+          <button type="button" class="btn btn-ghost btn-sm"
+                  data-preset="quota">限额失败（上限 2）</button>
+          <button type="button" class="btn btn-ghost btn-sm"
+                  data-preset="late">超时 + 迟到片</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>② 取回策略</legend>
+        <div class="row">
+          <label class="field">
+            <span>取回时限（秒）</span>
+            <input type="number" name="time_limit" id="time_limit" required
+                   min="0.05" max="300" step="0.1"
+                   value="{{ f.get('time_limit') if f and f.get('time_limit') else '5' }}">
+          </label>
+          <label class="field">
+            <span>读片次数上限（次）</span>
+            <input type="number" name="max_reads" id="max_reads" required
+                   min="1" max="64" step="1"
+                   value="{{ f.get('max_reads') if f and f.get('max_reads') else '8' }}">
+          </label>
+        </div>
+        <p class="hint">每发出一片读取立即占用 1 次额度（含坏片、修复读与超时未归的读）。</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>③ 故障注入（可选，仅作用于本次任务的读路径）</legend>
+        <div class="row">
+          <label class="field">
+            <span>给某片加延迟</span>
+            <select name="delay_ref" id="delay_ref">
+              <option value="" {% if not f or not f.get('delay_ref') %}selected{% endif %}>不延迟</option>
+              {% for key, label in shard_options %}
+              <option value="{{ key }}"
+                {% if f and f.get('delay_ref') == key %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="field field-narrow">
+            <span>延迟毫秒</span>
+            <input type="number" name="delay_ms" id="delay_ms" min="0" max="30000" step="100"
+                   value="{{ f.get('delay_ms') if f and f.get('delay_ms') not in (none, '') else '0' }}">
+          </label>
+        </div>
+        <div class="row">
+          <label class="field">
+            <span>模拟损坏的片（读回字节翻转，摘要必不符）</span>
+            <select name="corrupt_ref" id="corrupt_ref">
+              <option value="" {% if not f or not f.get('corrupt_ref') %}selected{% endif %}>不损坏</option>
+              {% for key, label in shard_options %}
+              <option value="{{ key }}"
+                {% if f and f.get('corrupt_ref') == key %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary btn-lg">❄ 发出取回读取</button>
+        <span class="hint">提交后跳转任务页，可实时查看读片账本、校验与用时</span>
+      </div>
+    </form>
+  </section>
+
+  <aside class="side">
+    <section class="card">
+      <h2>归档布局</h2>
+      <dl class="kv">
+        <dt>录像文件</dt><dd><code>{{ archive.video_path.name }}</code></dd>
+        <dt>录像大小</dt><dd>{{ archive.video_size }} 字节</dd>
+        <dt>条带数</dt><dd>{{ archive.stripe_count }}</dd>
+        <dt>片长</dt><dd>{{ archive.shard_size }} 字节</dd>
+        <dt>每条带</dt><dd>data0 + data1 + parity(XOR)</dd>
+        <dt>片总数</dt><dd>{{ archive.stripe_count * 3 }}（含 {{ archive.stripe_count }} 校验片）</dd>
+        <dt>录像 SHA-256</dt><dd class="mono break">{{ archive.manifest.video_sha256 }}</dd>
+      </dl>
+      <a class="btn btn-ghost btn-block" href="{{ url_for('archive_page') }}">查看全部片摘要 →</a>
+    </section>
+
+    <section class="card">
+      <h2>取回规则</h2>
+      <ul class="rules">
+        <li>先读区间覆盖的<b>数据片原片</b>，逐片验 SHA-256。</li>
+        <li>坏片/缺片在额度内用同条带<b>另两片 XOR 重建</b>，重建片同样验摘要。</li>
+        <li>时限内全部取齐且与原片区间一致，才允许下载整段。</li>
+        <li>超时或额度失败即终态；<b>迟到的片不能让失败请求变为可下载</b>。</li>
+        <li>任务页显示实发读片数、每片状态与总用时。</li>
+      </ul>
+    </section>
+  </aside>
+</div>
+
+<section class="card">
+  <h2>最近取回任务</h2>
+  {% if recent %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead>
+      <tr><th>任务</th><th>字节区间</th><th>时限/上限</th><th>故障</th><th>状态</th><th>实发读片</th><th>用时</th></tr>
+    </thead>
+    <tbody>
+      {% for j in recent %}
+      <tr>
+        <td><a href="{{ url_for('job_page', job_id=j.id) }}"><code>{{ j.id }}</code></a></td>
+        <td class="mono">{{ j.params.start }}–{{ j.params.end }}<br><span class="muted">{{ j.params.length }} B</span></td>
+        <td>{{ j.params.time_limit }}s / {{ j.params.max_reads }}</td>
+        <td>
+          {% if j.params.corrupt_ref %}<span class="tag tag-bad">损坏 {{ j.params.corrupt_ref }}</span><br>{% endif %}
+          {% if j.params.delay_ref and j.params.delay_ms %}<span class="tag tag-warn">延迟 {{ j.params.delay_ref }} +{{ j.params.delay_ms }}ms</span>{% endif %}
+          {% if not j.params.corrupt_ref and not (j.params.delay_ref and j.params.delay_ms) %}<span class="muted">无</span>{% endif %}
+        </td>
+        <td>{% include "partials/status_badge.html" %}</td>
+        <td class="num">{{ j.reads_issued }}</td>
+        <td class="num">{{ '%.0f'|format(j.elapsed_ms) }} ms</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">还没有任务。使用上方表单发起第一次取回，或直接运行 <code>python3 scripts/selftest.py</code> 跑端到端自测。</p>
+  {% endif %}
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+{% endblock %}

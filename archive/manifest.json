@@ -1,0 +1,374 @@
+{
+  "format": "cold-video-stripes-v1",
+  "description": "Cold-storage sample recording split into 2 data shards + 1 XOR parity shard per stripe",
+  "video_file": "sample_video.bin",
+  "video_size": 1572864,
+  "video_sha256": "6143b882a549f6139d24ab034fe871e5de672d1a3cbb170fa10e17920c0bf1db",
+  "shard_size": 65536,
+  "data_shards_per_stripe": 2,
+  "stripe_size": 131072,
+  "stripe_count": 12,
+  "parity_rule": "parity = data0 XOR data1; any one shard of a stripe can be rebuilt from the other two",
+  "shards": {
+    "0:data0": {
+      "key": "0:data0",
+      "stripe": 0,
+      "role": "data0",
+      "file": "shards/stripe_0000_data0.bin",
+      "digest_file": "shards/stripe_0000_data0.bin.sha256",
+      "offset_in_video": 0,
+      "size": 65536,
+      "sha256": "01f84aba7d3ac694f5cd6833745b99391ad6b4b9766a4f6af26b222a7ba7540a"
+    },
+    "0:data1": {
+      "key": "0:data1",
+      "stripe": 0,
+      "role": "data1",
+      "file": "shards/stripe_0000_data1.bin",
+      "digest_file": "shards/stripe_0000_data1.bin.sha256",
+      "offset_in_video": 65536,
+      "size": 65536,
+      "sha256": "c28a632ad60952f2e52529c36bc5bb6516d5676b09bd3abd61de616fafd88096"
+    },
+    "0:parity": {
+      "key": "0:parity",
+      "stripe": 0,
+      "role": "parity",
+      "file": "shards/stripe_0000_parity.bin",
+      "digest_file": "shards/stripe_0000_parity.bin.sha256",
+      "offset_in_video": 0,
+      "size": 65536,
+      "sha256": "cb306453ee36492571f7b3617cd2b8c8bcbe122bc2e14e0de38a0a8e9d26d5e6"
+    },
+    "1:data0": {
+      "key": "1:data0",
+      "stripe": 1,
+      "role": "data0",
+      "file": "shards/stripe_0001_data0.bin",
+      "digest_file": "shards/stripe_0001_data0.bin.sha256",
+      "offset_in_video": 131072,
+      "size": 65536,
+      "sha256": "d62bff7626f2fa1e96e9126abdd3bb14b5e899e4213a37b293f208c2d75da0c4"
+    },
+    "1:data1": {
+      "key": "1:data1",
+      "stripe": 1,
+      "role": "data1",
+      "file": "shards/stripe_0001_data1.bin",
+      "digest_file": "shards/stripe_0001_data1.bin.sha256",
+      "offset_in_video": 196608,
+      "size": 65536,
+      "sha256": "7d241f3cb9a315c1bb088a71a0a39ed7255d1ffbd381aa2bbb23f6b0e8710d99"
+    },
+    "1:parity": {
+      "key": "1:parity",
+      "stripe": 1,
+      "role": "parity",
+      "file": "shards/stripe_0001_parity.bin",
+      "digest_file": "shards/stripe_0001_parity.bin.sha256",
+      "offset_in_video": 131072,
+      "size": 65536,
+      "sha256": "33d92b5a5637c13424b6a3cbf40e8917710f8033afeb0beba76f78fdc325f1b2"
+    },
+    "2:data0": {
+      "key": "2:data0",
+      "stripe": 2,
+      "role": "data0",
+      "file": "shards/stripe_0002_data0.bin",
+      "digest_file": "shards/stripe_0002_data0.bin.sha256",
+      "offset_in_video": 262144,
+      "size": 65536,
+      "sha256": "e0beab341a6bb1590d33f4001f73633cce187994f5452ae1bb49d64d094a4bf1"
+    },
+    "2:data1": {
+      "key": "2:data1",
+      "stripe": 2,
+      "role": "data1",
+      "file": "shards/stripe_0002_data1.bin",
+      "digest_file": "shards/stripe_0002_data1.bin.sha256",
+      "offset_in_video": 327680,
+      "size": 65536,
+      "sha256": "69d0eb10e18aad97b4226d606e77451289a84b539addf34af04dfd386c4aeb07"
+    },
+    "2:parity": {
+      "key": "2:parity",
+      "stripe": 2,
+      "role": "parity",
+      "file": "shards/stripe_0002_parity.bin",
+      "digest_file": "shards/stripe_0002_parity.bin.sha256",
+      "offset_in_video": 262144,
+      "size": 65536,
+      "sha256": "003189901b2cfcfad0966d7e46be4d2ae0c86585222e735e032b12e24e74aeb7"
+    },
+    "3:data0": {
+      "key": "3:data0",
+      "stripe": 3,
+      "role": "data0",
+      "file": "shards/stripe_0003_data0.bin",
+      "digest_file": "shards/stripe_0003_data0.bin.sha256",
+      "offset_in_video": 393216,
+      "size": 65536,
+      "sha256": "2100273c36d7c81defc256402f42c5ec8e35c35dbe7bdd7b0103d9657a4d8928"
+    },
+    "3:data1": {
+      "key": "3:data1",
+      "stripe": 3,
+      "role": "data1",
+      "file": "shards/stripe_0003_data1.bin",
+      "digest_file": "shards/stripe_0003_data1.bin.sha256",
+      "offset_in_video": 458752,
+      "size": 65536,
+      "sha256": "245f2b19eefd55dc7a547ff552b569812e5cda2531fd79a245a6d33cef34bf9b"
+    },
+    "3:parity": {
+      "key": "3:parity",
+      "stripe": 3,
+      "role": "parity",
+      "file": "shards/stripe_0003_parity.bin",
+      "digest_file": "shards/stripe_0003_parity.bin.sha256",
+      "offset_in_video": 393216,
+      "size": 65536,
+      "sha256": "143c7fdb5c1b5ea055a7b14f4f6f0efed29e8af84e177910b9f95287a07bb019"
+    },
+    "4:data0": {
+      "key": "4:data0",
+      "stripe": 4,
+      "role": "data0",
+      "file": "shards/stripe_0004_data0.bin",
+      "digest_file": "shards/stripe_0004_data0.bin.sha256",
+      "offset_in_video": 524288,
+      "size": 65536,
+      "sha256": "b57addc1e265fe5417af7d5ba18740a0da75d65df6ffb4f744304689afa9806b"
+    },
+    "4:data1": {
+      "key": "4:data1",
+      "stripe": 4,
+      "role": "data1",
+      "file": "shards/stripe_0004_data1.bin",
+      "digest_file": "shards/stripe_0004_data1.bin.sha256",
+      "offset_in_video": 589824,
+      "size": 65536,
+      "sha256": "3180864eee32a1966d4e2f208f51d5346ebce43d78a3d9d76b0646264600b65e"
+    },
+    "4:parity": {
+      "key": "4:parity",
+      "stripe": 4,
+      "role": "parity",
+      "file": "shards/stripe_0004_parity.bin",
+      "digest_file": "shards/stripe_0004_parity.bin.sha256",
+      "offset_in_video": 524288,
+      "size": 65536,
+      "sha256": "c09d4f7c0fddf4ce8714e7f3d42c28967e11b467ec64f095fca99c4df4d6b212"
+    },
+    "5:data0": {
+      "key": "5:data0",
+      "stripe": 5,
+      "role": "data0",
+      "file": "shards/stripe_0005_data0.bin",
+      "digest_file": "shards/stripe_0005_data0.bin.sha256",
+      "offset_in_video": 655360,
+      "size": 65536,
+      "sha256": "21a36862000e5fc2d01c576cdaa1c9f2c1c98a1b283a04b23670df085945f066"
+    },
+    "5:data1": {
+      "key": "5:data1",
+      "stripe": 5,
+      "role": "data1",
+      "file": "shards/stripe_0005_data1.bin",
+      "digest_file": "shards/stripe_0005_data1.bin.sha256",
+      "offset_in_video": 720896,
+      "size": 65536,
+      "sha256": "d6a04dfdfcd50ab2e3e6a5e94097d6cae8100679f350db0ecdf54b447a2f898e"
+    },
+    "5:parity": {
+      "key": "5:parity",
+      "stripe": 5,
+      "role": "parity",
+      "file": "shards/stripe_0005_parity.bin",
+      "digest_file": "shards/stripe_0005_parity.bin.sha256",
+      "offset_in_video": 655360,
+      "size": 65536,
+      "sha256": "25d99f0aff0835df1ab4d700c348b908b22f88bfaf1477acc63520f69a6bb2ee"
+    },
+    "6:data0": {
+      "key": "6:data0",
+      "stripe": 6,
+      "role": "data0",
+      "file": "shards/stripe_0006_data0.bin",
+      "digest_file": "shards/stripe_0006_data0.bin.sha256",
+      "offset_in_video": 786432,
+      "size": 65536,
+      "sha256": "4050684fa0b7541a9b2f933d6e4a4f6c4ceeb08913438045b9c2a4485c3d6bfc"
+    },
+    "6:data1": {
+      "key": "6:data1",
+      "stripe": 6,
+      "role": "data1",
+      "file": "shards/stripe_0006_data1.bin",
+      "digest_file": "shards/stripe_0006_data1.bin.sha256",
+      "offset_in_video": 851968,
+      "size": 65536,
+      "sha256": "157c7a61518efb0e28bb968678a34e2f7f30d92c391168d39d8db91588b3cee6"
+    },
+    "6:parity": {
+      "key": "6:parity",
+      "stripe": 6,
+      "role": "parity",
+      "file": "shards/stripe_0006_parity.bin",
+      "digest_file": "shards/stripe_0006_parity.bin.sha256",
+      "offset_in_video": 786432,
+      "size": 65536,
+      "sha256": "18e4a4a18b7b6e99a8eb36fe54e5f2b7f69c5952b95ff133eec77e685a63c87b"
+    },
+    "7:data0": {
+      "key": "7:data0",
+      "stripe": 7,
+      "role": "data0",
+      "file": "shards/stripe_0007_data0.bin",
+      "digest_file": "shards/stripe_0007_data0.bin.sha256",
+      "offset_in_video": 917504,
+      "size": 65536,
+      "sha256": "0db79fb34ead25c57c15575aa9949fcc598d723ee9afa3e903ba9bc0cea534c1"
+    },
+    "7:data1": {
+      "key": "7:data1",
+      "stripe": 7,
+      "role": "data1",
+      "file": "shards/stripe_0007_data1.bin",
+      "digest_file": "shards/stripe_0007_data1.bin.sha256",
+      "offset_in_video": 983040,
+      "size": 65536,
+      "sha256": "261145507ff13897f32873326ef29395733390a8dcf8473512b9860ce9a52b64"
+    },
+    "7:parity": {
+      "key": "7:parity",
+      "stripe": 7,
+      "role": "parity",
+      "file": "shards/stripe_0007_parity.bin",
+      "digest_file": "shards/stripe_0007_parity.bin.sha256",
+      "offset_in_video": 917504,
+      "size": 65536,
+      "sha256": "c05682e2d0b01b4faf77973093192e89f761760d3203aa1f7a544d141d0f48b8"
+    },
+    "8:data0": {
+      "key": "8:data0",
+      "stripe": 8,
+      "role": "data0",
+      "file": "shards/stripe_0008_data0.bin",
+      "digest_file": "shards/stripe_0008_data0.bin.sha256",
+      "offset_in_video": 1048576,
+      "size": 65536,
+      "sha256": "d11ec514f9de492665afa2f42915477444938787510ca893632dc5ed0590f449"
+    },
+    "8:data1": {
+      "key": "8:data1",
+      "stripe": 8,
+      "role": "data1",
+      "file": "shards/stripe_0008_data1.bin",
+      "digest_file": "shards/stripe_0008_data1.bin.sha256",
+      "offset_in_video": 1114112,
+      "size": 65536,
+      "sha256": "6a0e877c3329fee3f5a8c6df81f51b9d47140ecc756eecbed7132ca2d753668a"
+    },
+    "8:parity": {
+      "key": "8:parity",
+      "stripe": 8,
+      "role": "parity",
+      "file": "shards/stripe_0008_parity.bin",
+      "digest_file": "shards/stripe_0008_parity.bin.sha256",
+      "offset_in_video": 1048576,
+      "size": 65536,
+      "sha256": "7c3a2be278a327ad1dc8223037a07a75fdec7ffbd3bb9229b1f2fa63227bff45"
+    },
+    "9:data0": {
+      "key": "9:data0",
+      "stripe": 9,
+      "role": "data0",
+      "file": "shards/stripe_0009_data0.bin",
+      "digest_file": "shards/stripe_0009_data0.bin.sha256",
+      "offset_in_video": 1179648,
+      "size": 65536,
+      "sha256": "55c1e6614a38157a555c60fd87c84c48588d80ba4f46b51519ea7d03bc978764"
+    },
+    "9:data1": {
+      "key": "9:data1",
+      "stripe": 9,
+      "role": "data1",
+      "file": "shards/stripe_0009_data1.bin",
+      "digest_file": "shards/stripe_0009_data1.bin.sha256",
+      "offset_in_video": 1245184,
+      "size": 65536,
+      "sha256": "3a5b51790c121755f73b2daa6c4d5d0beb7188089b55ca80bb62a3ecc18fa329"
+    },
+    "9:parity": {
+      "key": "9:parity",
+      "stripe": 9,
+      "role": "parity",
+      "file": "shards/stripe_0009_parity.bin",
+      "digest_file": "shards/stripe_0009_parity.bin.sha256",
+      "offset_in_video": 1179648,
+      "size": 65536,
+      "sha256": "964a011dcbcb7787238106cd5ea51e1dfcee9150b1846c2422d6092b1777f063"
+    },
+    "10:data0": {
+      "key": "10:data0",
+      "stripe": 10,
+      "role": "data0",
+      "file": "shards/stripe_0010_data0.bin",
+      "digest_file": "shards/stripe_0010_data0.bin.sha256",
+      "offset_in_video": 1310720,
+      "size": 65536,
+      "sha256": "267bf6af991ce015120571d0ad4538e86e7cfdb3b3cc168c346aa3bab77d26b3"
+    },
+    "10:data1": {
+      "key": "10:data1",
+      "stripe": 10,
+      "role": "data1",
+      "file": "shards/stripe_0010_data1.bin",
+      "digest_file": "shards/stripe_0010_data1.bin.sha256",
+      "offset_in_video": 1376256,
+      "size": 65536,
+      "sha256": "c7608176fb81caead0e5402a71cf577dcb177e73e9ccf2464ee8334fab189b79"
+    },
+    "10:parity": {
+      "key": "10:parity",
+      "stripe": 10,
+      "role": "parity",
+      "file": "shards/stripe_0010_parity.bin",
+      "digest_file": "shards/stripe_0010_parity.bin.sha256",
+      "offset_in_video": 1310720,
+      "size": 65536,
+      "sha256": "d4e2a65341d9cb35f67584cd8fdf87552f9d358b8421db6edf9b1d92ae4cb4f7"
+    },
+    "11:data0": {
+      "key": "11:data0",
+      "stripe": 11,
+      "role": "data0",
+      "file": "shards/stripe_0011_data0.bin",
+      "digest_file": "shards/stripe_0011_data0.bin.sha256",
+      "offset_in_video": 1441792,
+      "size": 65536,
+      "sha256": "a0e5bfd0c143983a9e50b47dc86bd2508f5536e011d38d0d8952a6c52f3eb56b"
+    },
+    "11:data1": {
+      "key": "11:data1",
+      "stripe": 11,
+      "role": "data1",
+      "file": "shards/stripe_0011_data1.bin",
+      "digest_file": "shards/stripe_0011_data1.bin.sha256",
+      "offset_in_video": 1507328,
+      "size": 65536,
+      "sha256": "9d64d85631dfc0de18db22121b6c080ad656fa547596d28d881fffee25d6542d"
+    },
+    "11:parity": {
+      "key": "11:parity",
+      "stripe": 11,
+      "role": "parity",
+      "file": "shards/stripe_0011_parity.bin",
+      "digest_file": "shards/stripe_0011_parity.bin.sha256",
+      "offset_in_video": 1441792,
+      "size": 65536,
+      "sha256": "6524148094d71f92959c409047afccf26d86b125f8bf267eba795eb5011d195b"
+    }
+  }
+}

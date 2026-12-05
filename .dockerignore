@@ -1,0 +1,13 @@
+.git/
+.gitignore
+__pycache__/
+**/__pycache__/
+*.pyc
+.venv/
+venv/
+archive/
+var/
+*.log
+*.md
+tests/
+scripts/selftest.py

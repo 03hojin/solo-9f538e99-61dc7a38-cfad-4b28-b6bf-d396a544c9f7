@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} · 冷库取回台{% endblock %}
+{% block content %}
+<section class="card error-page">
+  <h1>{{ code }}</h1>
+  <p>{{ message }}</p>
+  <p><a class="btn btn-primary" href="{{ url_for('index') }}">返回取回页</a></p>
+</section>
+{% endblock %}

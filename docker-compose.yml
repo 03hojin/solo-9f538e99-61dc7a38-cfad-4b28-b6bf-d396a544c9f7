@@ -1,0 +1,19 @@
+services:
+  cold-retrieval:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: cold-video-retrieval:latest
+    container_name: cold-video-retrieval
+    ports:
+      # 宿主机 8080 -> 容器 8000
+      - "8080:8000"
+    environment:
+      ARCHIVE_DIR: /app/archive
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; raise SystemExit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200 else 1)"]
+      interval: 5s
+      timeout: 5s
+      start_period: 8s
+      retries: 12

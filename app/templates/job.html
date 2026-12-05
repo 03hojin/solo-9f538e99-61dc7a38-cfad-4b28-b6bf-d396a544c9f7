@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "partials/job_snapshot.html" import snapshot %}
+{% block title %}任务 {{ job.id }} · 冷库取回台{% endblock %}
+{% block content %}
+<div class="job-head">
+  <div>
+    <h1>取回任务 <code>{{ job.id }}</code></h1>
+    <p class="muted">发起于 {{ job.created_at | timestamp }} · 页面每 0.6s 轮询 API 刷新</p>
+  </div>
+  <a class="btn btn-ghost" href="{{ url_for('index') }}">← 发起新取回</a>
+</div>
+
+<div id="job-root" data-job-id="{{ job.id }}" class="job-root">
+  {{ snapshot(job_dict) }}
+</div>
+
+<noscript>
+  <div class="alert alert-warn">当前浏览器禁用了 JavaScript，上方为服务端首屏快照（不自动刷新）；
+    完整实时状态可直接访问 <a href="{{ url_for('api_job', job_id=job.id) }}">/api/jobs/{{ job.id }}</a>。</div>
+</noscript>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='job.js') }}"></script>
+{% endblock %}

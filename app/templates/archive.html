@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}条带归档 · 冷库取回台{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>条带归档与各片摘要</h1>
+  <p class="muted">
+    归档目录 <code>{{ archive.root }}</code>；录像
+    <code>{{ archive.video_path.name }}</code>（{{ archive.video_size }} 字节）。
+    每条带一行：data0、data1 为两份数据片，parity 为 <code>data0 XOR data1</code> 校验片。
+    所有文件落盘后只读，摘要记录于 <code>manifest.json</code>。
+  </p>
+  <p class="mono small">录像 SHA-256：{{ archive.manifest.video_sha256 }}</p>
+</section>
+
+<section class="card">
+  <div class="table-wrap digest-table">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>条带</th>
+          <th>片角色</th>
+          <th>文件</th>
+          <th>片内/录像偏移</th>
+          <th>大小</th>
+          <th>SHA-256 摘要</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for row in stripe_rows %}
+        {% for item in row.shards %}
+        <tr class="{{ 'row-parity' if item.ref.role == 'parity' else '' }}">
+          {% if loop.first %}
+          <td rowspan="3" class="stripe-cell">
+            <b>条带 {{ '%02d'|format(row.index) }}</b><br>
+            <span class="muted mono">[{{ row.start_offset }}, {{ row.end_offset }})</span>
+          </td>
+          {% endif %}
+          <td><span class="tag {{ 'tag-info' if item.ref.role == 'parity' else 'tag-data' }}">{{ item.role_cn }}</span>
+              <span class="muted mono">{{ item.ref.role }}</span></td>
+          <td class="mono small">{{ item.meta.file }}</td>
+          <td class="mono num">{{ item.meta.offset_in_video }}</td>
+          <td class="num">{{ item.meta.size }}</td>
+          <td class="mono digest" title="{{ item.meta.sha256 }}">{{ item.meta.sha256[:24] }}…</td>
+        </tr>
+        {% endfor %}
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

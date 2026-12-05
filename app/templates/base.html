@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}冷库录像字节取回台{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="{{ url_for('index') }}">
+      <span class="brand-mark">❄</span>
+      <span>冷库录像字节取回台<small>Cold-Store Video Retrieval</small></span>
+    </a>
+    <nav class="nav">
+      <a href="{{ url_for('index') }}">发起取回</a>
+      <a href="{{ url_for('archive_page') }}">条带归档</a>
+      <a href="/api/archive" target="_blank" rel="noopener">归档 API</a>
+      <a href="/api/health" target="_blank" rel="noopener">健康检查</a>
+    </nav>
+  </div>
+</header>
+<main class="container">
+  {% block content %}{% endblock %}
+</main>
+<footer class="footer">
+  <span>样例录像只读 · 每条约 2 数据片 + 1 XOR 校验片 · 每片 SHA-256 摘要</span>
+</footer>
+{% block scripts %}{% endblock %}
+</body>
+</html>

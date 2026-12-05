@@ -1,0 +1,14 @@
+[2026-12-05 18:47:03 +0000] [392] [INFO] Starting gunicorn 23.0.0
+[2026-12-05 18:47:03 +0000] [392] [INFO] Listening at: http://127.0.0.1:8080 (392)
+[2026-12-05 18:47:03 +0000] [392] [INFO] Using worker: gthread
+[2026-12-05 18:47:03 +0000] [393] [INFO] Booting worker with pid: 393
+[2026-12-05 18:49:59 +0000] [392] [INFO] Handling signal: term
+[2026-12-05 18:49:59 +0000] [393] [INFO] Worker exiting (pid: 393)
+[2026-12-05 18:49:59 +0000] [392] [INFO] Shutting down: Master
+[2026-12-05 18:50:02 +0000] [452] [INFO] Starting gunicorn 23.0.0
+[2026-12-05 18:50:02 +0000] [452] [INFO] Listening at: http://127.0.0.1:8080 (452)
+[2026-12-05 18:50:02 +0000] [452] [INFO] Using worker: gthread
+[2026-12-05 18:50:02 +0000] [453] [INFO] Booting worker with pid: 453
+[2026-12-05 18:51:27 +0000] [452] [INFO] Handling signal: term
+[2026-12-05 18:51:27 +0000] [453] [INFO] Worker exiting (pid: 453)
+[2026-12-05 18:51:27 +0000] [452] [INFO] Shutting down: Master

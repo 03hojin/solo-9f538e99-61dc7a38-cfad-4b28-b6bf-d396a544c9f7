@@ -1,0 +1,10 @@
+{# 期望上下文：j 为 job.to_dict() 得到的字典 #}
+{% if j.status == 'ready' %}
+<span class="badge badge-ready">✓ 可下载</span>
+{% elif j.status == 'failed' %}
+<span class="badge badge-failed">✕ {{ j.reason_label or j.reason }}</span>
+{% elif j.status == 'running' %}
+<span class="badge badge-running">… 取回中</span>
+{% else %}
+<span class="badge badge-pending">待开始</span>
+{% endif %}

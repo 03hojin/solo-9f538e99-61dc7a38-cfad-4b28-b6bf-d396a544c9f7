@@ -1,0 +1,104 @@
+{# 任务页服务端首屏快照：j 为 Job.to_dict()；job.js 首次轮询后会整体接管渲染。 #}
+{% macro snapshot(j) %}
+{% if j.status == 'failed' %}
+<div class="alert alert-error"><b>{{ j.reason_label or j.reason }}：</b>{{ j.message }}</div>
+{% elif j.status == 'ready' and j.result and j.result.match_source %}
+<div class="alert alert-ok"><b>取回完成：</b>区间 {{ j.params.start }}–{{ j.params.end }} 字节
+  （{{ j.result.length }} B）已在时限内取齐，原片与重建片摘要全部通过，组装结果与原片一致。</div>
+{% else %}
+<div class="alert alert-warn">任务{{ '运行中' if j.status == 'running' else '排队中' }}：本页每 0.6s 自动刷新；
+  超时或失败后迟到的片不会改变结果。</div>
+{% endif %}
+
+<div class="card">
+  <h2>请求参数</h2>
+  <div class="param-chips">
+    <span class="chip">区间 <b>{{ j.params.start }} – {{ j.params.end }}</b>（{{ j.params.length }} B）</span>
+    <span class="chip">时限 <b>{{ j.params.time_limit }}s</b></span>
+    <span class="chip">读片上限 <b>{{ j.params.max_reads }}</b></span>
+    {% if j.params.delay_ref and j.params.delay_ms %}<span class="chip">延迟片 <b>{{ j.params.delay_ref }}</b> +{{ j.params.delay_ms }}ms</span>{% endif %}
+    {% if j.params.corrupt_ref %}<span class="chip">损坏片 <b>{{ j.params.corrupt_ref }}</b></span>{% endif %}
+  </div>
+</div>
+
+<div class="metrics">
+  <div class="metric"><div class="m-label">任务状态</div><div class="m-value" style="font-size:16px">
+    {% if j.status == 'ready' %}<span class="badge badge-ready">✓ 可下载</span>
+    {% elif j.status == 'failed' %}<span class="badge badge-failed">✕ {{ j.reason_label or j.reason }}</span>
+    {% elif j.status == 'running' %}<span class="badge badge-running">… 取回中</span>
+    {% else %}<span class="badge badge-pending">待开始</span>{% endif %}
+  </div></div>
+  <div class="metric"><div class="m-label">实发读片数</div><div class="m-value">{{ j.reads_issued }}</div>
+    <div class="m-sub">上限 {{ j.params.max_reads }} 次 · 发出即计数</div></div>
+  <div class="metric"><div class="m-label">原片摘要通过</div><div class="m-value" style="color:var(--ok)">{{ j.reads_ok }}</div>
+    <div class="m-sub">摘要不符 {{ j.reads_digest_bad }} 片</div></div>
+  <div class="metric"><div class="m-label">XOR 重建片</div><div class="m-value" style="color:var(--info)">{{ j.reconstruction_count }}</div>
+    <div class="m-sub">重建片均验摘要</div></div>
+  <div class="metric"><div class="m-label">总用时</div><div class="m-value">{{ '%.0f'|format(j.elapsed_ms) }} ms</div>
+    <div class="m-sub">{{ '已终态' if j.status in ('ready','failed') else '计时中…' }}</div></div>
+  <div class="metric"><div class="m-label">迟到片</div><div class="m-value" style="color:{{ 'var(--warn)' if j.reads_late_ignored else 'inherit' }}">{{ j.reads_late_ignored }}</div>
+    <div class="m-sub">终态后到达，已忽略</div></div>
+</div>
+
+<div class="card">
+  <h2>下载整段</h2>
+  <div class="download-box">
+    {% if j.status == 'ready' and j.result %}
+    <a class="btn btn-primary btn-lg" href="{{ j.result.download_url }}">⬇ 下载 {{ j.result.length }} 字节原始字节</a>
+    <div class="download-meta">SHA-256：<code>{{ j.result.sha256 }}</code><br>
+      与原片区间摘要{{ '一致 ✓' if j.result.match_source else '不一致 ✕' }}</div>
+    {% else %}
+    <button class="btn btn-primary btn-lg" disabled>⬇ 暂不可下载</button>
+    <div class="download-meta">{% if j.status == 'failed' %}任务已失败（{{ j.reason_label or j.reason }}），下载闸门关闭；迟到结果不会恢复本任务。{% else %}取齐并通过全部摘要校验后出现下载按钮。{% endif %}</div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="section-title"><h3>实发读片账本（{{ j.reads_issued }} 次）</h3></div>
+<div class="card"><div class="table-wrap"><table class="table">
+  <thead><tr><th>#</th><th>片</th><th>用途</th><th>状态</th><th>耗时</th><th>摘要</th><th>SHA-256</th><th>备注</th></tr></thead>
+  <tbody>
+  {% for r in j.records %}
+    <tr>
+      <td class="num">{{ r.seq }}</td>
+      <td><code>{{ r.ref }}</code><br><span class="muted small">{{ r.role_cn }}</span></td>
+      <td>{{ '修复读取' if r.purpose == 'repair' else '原片读取' }}</td>
+      <td>
+        {% if r.late_ignored or r.status == 'late_ignored' %}<span class="tag tag-late">迟到·已丢弃</span>
+        {% elif r.status == 'ok' %}<span class="tag tag-ok">{{ '摘要通过' if r.digest_ok else '摘要不符' }}</span>
+        {% elif r.status == 'digest_mismatch' %}<span class="tag tag-bad">摘要不符（坏片）</span>
+        {% elif r.status == 'error' %}<span class="tag tag-bad">读取错误</span>
+        {% elif r.status == 'in_flight' %}<span class="tag tag-info">读取中</span>
+        {% else %}<span class="tag">{{ r.status }}</span>{% endif %}
+      </td>
+      <td class="num">{{ ('%.1f ms'|format(r.duration_ms)) if r.duration_ms is not none else '—' }}</td>
+      <td>{% if r.digest_ok is none %}<span class="muted">—</span>{% elif r.digest_ok %}<span style="color:var(--ok)">✓</span>{% else %}<span style="color:var(--bad)">✕</span>{% endif %}</td>
+      <td class="mono small">{% if r.sha256 %}{{ r.sha256[:20] }}…{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="small muted">{{ r.note }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="8" class="muted">尚无读取发出。</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div></div>
+
+{% if j.rebuilds %}
+<div class="section-title"><h3>XOR 重建记录（{{ j.rebuilds|length }}）</h3></div>
+<div class="card"><div class="table-wrap"><table class="table">
+  <thead><tr><th>#</th><th>重建片</th><th>重建公式</th><th>校验</th><th>重建摘要</th></tr></thead>
+  <tbody>
+  {% for rb in j.rebuilds %}
+    <tr>
+      <td class="num">{{ rb.seq }}</td>
+      <td><code>{{ rb.ref }}</code></td>
+      <td class="mono small">{{ rb.method }}</td>
+      <td>{% if rb.digest_ok %}<span class="tag tag-ok">重建摘要通过</span>{% else %}<span class="tag tag-bad">重建摘要不符</span>{% endif %}</td>
+      <td class="mono small">{{ rb.sha256[:20] }}…</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table></div></div>
+{% endif %}
+
+<p class="muted small">以上为服务端首屏快照；本页脚本每 0.6s 轮询 <code>/api/jobs/{{ j.id }}</code> 并实时更新。</p>
+{% endmacro %}
