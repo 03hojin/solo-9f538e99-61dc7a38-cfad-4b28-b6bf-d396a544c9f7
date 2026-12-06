@@ -88,12 +88,13 @@
   function renderAlert(job) {
     if (job.status === "failed") {
       return '<div class="alert alert-error"><b>' + esc(job.reason_label || job.reason) +
-        "：</b>" + esc(job.message) + "</div>";
+        "：</b>" + esc(job.message) + "</div>" + renderPatchEvents(job);
     }
     if (job.status === "ready" && job.result && job.result.match_source) {
       return '<div class="alert alert-ok"><b>取回完成：</b>区间 ' +
         job.params.start + "–" + job.params.end + " 字节（" + job.result.length +
-        " B）已在时限内取齐；原片读取与 XOR 重建片摘要全部通过，组装结果与只读原片 SHA-256 一致。</div>";
+        " B）已在时限内取齐；所读片（原片或补片）与 XOR 重建片摘要全部通过，" +
+        "组装结果与只读原片 SHA-256 一致。</div>" + renderPatchEvents(job);
     }
     if (job.status === "running") {
       return '<div class="alert alert-warn">任务运行中：每发出一片读取立即占用次数；' +
@@ -133,7 +134,11 @@
       "时限 <b>" + p.time_limit + "s</b>",
       "读片上限 <b>" + p.max_reads + "</b>",
       p.delay_ref ? "延迟片 <b>" + esc(p.delay_ref) + "</b> +" + p.delay_ms + "ms" : null,
-      p.corrupt_ref ? "损坏片 <b>" + esc(p.corrupt_ref) + "</b>" : null
+      p.corrupt_ref ? "损坏片 <b>" + esc(p.corrupt_ref) + "</b>" : null,
+      (p.shard_sources && Object.keys(p.shard_sources).length)
+        ? "片来源 <b>" + Object.keys(p.shard_sources).length + " 片取自补片</b>（任务开始时固定）" : null,
+      (job.patch_publishes && job.patch_publishes.length)
+        ? "本次新发布补片 <b>" + job.patch_publishes.length + "</b>" : null
     ].filter(Boolean).map(function (c) { return '<span class="chip">' + c + "</span>"; }).join("");
     return '<div class="card"><h2>请求参数</h2><div class="param-chips">' + chips + "</div></div>";
   }
@@ -146,6 +151,8 @@
           '<td class="num">' + r.seq + "</td>" +
           "<td><code>" + esc(r.ref) + "</code><br><span class='muted small'>" + esc(r.role_cn) + "</span></td>" +
           "<td>" + esc(purpose) + "</td>" +
+          "<td>" + (r.source === "patch" ? '<span class="tag tag-info">补片</span>'
+                                          : '<span class="tag tag-data">归档原片</span>') + "</td>" +
           "<td>" + recordStatusTag(r) + "</td>" +
           '<td class="num">' + fmtMs(r.duration_ms) + "</td>" +
           "<td>" + (r.digest_ok === null ? '<span class="muted">—</span>'
@@ -157,13 +164,13 @@
       );
     }).join("");
     if (!rows) {
-      rows = '<tr><td colspan="8" class="muted">尚无读取发出。</td></tr>';
+      rows = '<tr><td colspan="9" class="muted">尚无读取发出。</td></tr>';
     }
     return (
       '<div class="section-title"><span class="live-dot ' + (isTerminal(job) ? "off" : "") + '"></span>' +
       "<h3>实发读片账本（" + job.reads_issued + " 次）</h3></div>" +
       '<div class="card"><div class="table-wrap"><table class="table">' +
-      "<thead><tr><th>#</th><th>片</th><th>用途</th><th>状态</th><th>耗时</th>" +
+      "<thead><tr><th>#</th><th>片</th><th>用途</th><th>来源</th><th>状态</th><th>耗时</th>" +
       "<th>摘要</th><th>SHA-256</th><th>备注</th></tr></thead>" +
       "<tbody>" + rows + "</tbody></table></div></div>"
     );
@@ -192,6 +199,45 @@
     );
   }
 
+  function renderPatchEvents(job) {
+    var items = job.patch_events || [];
+    if (!items.length) return "";
+    var lines = items.map(function (e) {
+      return '<div class="small">' + esc(e.ref) + " · " + esc(e.message) + "</div>";
+    }).join("");
+    return '<div class="alert alert-warn"><b>补片相关事件（已发布的补片保留）：</b>' + lines + "</div>";
+  }
+
+  function renderPatchPublishes(job) {
+    var items = job.patch_publishes || [];
+    if (!items.length) return "";
+    var rows = items.map(function (p) {
+      return (
+        "<tr>" +
+          "<td><code>" + esc(p.key) + "</code></td>" +
+          "<td class='mono small'>" + esc(p.method) + "</td>" +
+          '<td class="mono small">' + fmtHexShort(p.sha256) + "</td>" +
+          "<td class='mono small break'>" + esc(p.file) + "</td>" +
+          '<td class="small muted">' + esc(fmtTime(p.published_at)) + "</td>" +
+        "</tr>"
+      );
+    }).join("");
+    return (
+      '<div class="section-title"><h3>已发布补片（' + items.length + "）</h3></div>" +
+      '<div class="card"><div class="table-wrap"><table class="table">' +
+      "<thead><tr><th>片</th><th>重建公式</th><th>SHA-256</th><th>发布到</th><th>发布时间</th></tr></thead>" +
+      "<tbody>" + rows + "</tbody></table></div></div>"
+    );
+  }
+
+  function fmtTime(ts) {
+    if (!ts) return "—";
+    var d = new Date(ts * 1000);
+    function pad(n) { return n < 10 ? "0" + n : "" + n; }
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " +
+      pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+  }
+
   function isTerminal(job) {
     return job.status === "ready" || job.status === "failed";
   }
@@ -203,6 +249,7 @@
       renderMetrics(job) +
       renderDownload(job) +
       renderRecords(job) +
+      renderPatchPublishes(job) +
       renderRebuilds(job);
 
     if (isTerminal(job) && lastStatus !== job.status) {

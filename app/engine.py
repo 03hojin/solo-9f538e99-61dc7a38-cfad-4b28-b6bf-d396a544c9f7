@@ -26,6 +26,7 @@ from typing import Any, Optional
 
 from .storage import ROLE_CN, Archive, ShardRef, sha256_bytes
 from .archive_builder import xor_bytes
+from .patches import PatchError, PatchStore
 
 logger = logging.getLogger("cold-retrieval.engine")
 
@@ -45,7 +46,18 @@ REASON_LABELS = {
     "verify_failed": "摘要校验失败",
     "unrecoverable": "损坏范围超出 XOR 重建能力",
     "read_error": "读片发生 I/O 错误",
+    "missing_patch": "补片不存在",
+    "patch_read_error": "补片读取失败",
+    "patch_digest_bad": "补片摘要不符",
+    "patch_write_error": "补片写入失败",
     "internal": "引擎内部错误",
+}
+
+SOURCE_ARCHIVE = "archive"
+SOURCE_PATCH = "patch"
+SOURCE_LABELS = {
+    SOURCE_ARCHIVE: "归档原片",
+    SOURCE_PATCH: "已发布补片",
 }
 
 
@@ -58,10 +70,15 @@ class RetrievalParams:
     delay_ref: Optional[str]   # 要加延迟的片 key，如 "3:data0"
     delay_ms: int
     corrupt_ref: Optional[str] # 要模拟损坏的片 key
+    shard_sources: dict[str, str] = field(default_factory=dict)
+    """任务开始时对每个片选定的来源：``{片key: "archive"|"patch"}``。"""
 
     @property
     def length(self) -> int:
         return self.end - self.start
+
+    def source_for(self, ref: ShardRef) -> str:
+        return self.shard_sources.get(ref.key, SOURCE_ARCHIVE)
 
     def delay_seconds_for(self, ref: ShardRef) -> float:
         if self.delay_ref and ref.key == self.delay_ref and self.delay_ms > 0:
@@ -69,10 +86,15 @@ class RetrievalParams:
         return 0.0
 
     def is_corrupt_target(self, ref: ShardRef) -> bool:
-        return bool(self.corrupt_ref and ref.key == self.corrupt_ref)
+        return bool(self.corrupt_ref and self.corrupt_ref == ref.key)
+
+    def is_patch_source(self, ref: ShardRef) -> bool:
+        return self.source_for(ref) == SOURCE_PATCH
 
     @classmethod
-    def from_mapping(cls, mapping: Any, archive: Archive) -> "RetrievalParams":
+    def from_mapping(
+        cls, mapping: Any, archive: Archive, patches: Optional[PatchStore] = None
+    ) -> "RetrievalParams":
         def raw(name: str, default: str = "") -> str:
             value = mapping.get(name, default)
             if value is None:
@@ -137,6 +159,14 @@ class RetrievalParams:
             if corrupt_ref not in archive.shards:
                 raise ValueError(f"损坏片不在归档清单中：{corrupt_ref}")
 
+        # 任务开始时定下来源：覆盖到区间的数据片若已有已发布补片，就用补片；
+        # 其余用归档原片。取回全程（含 XOR 重建配料）沿用这份选择。
+        shard_sources: dict[str, str] = {}
+        if patches is not None:
+            for plan in build_plan(archive, start, end):
+                for need in plan.needs:
+                    if patches.has(need.ref):
+                        shard_sources[need.ref.key] = SOURCE_PATCH
         return cls(
             start=start,
             end=end,
@@ -145,6 +175,7 @@ class RetrievalParams:
             delay_ref=delay_ref,
             delay_ms=delay_ms,
             corrupt_ref=corrupt_ref,
+            shard_sources=shard_sources,
         )
 
 
@@ -204,9 +235,10 @@ def build_plan(archive: Archive, start: int, end: int) -> list[StripePlan]:
 class Job:
     """一次取回请求的状态与账本（线程安全）。"""
 
-    def __init__(self, params: RetrievalParams):
+    def __init__(self, params: RetrievalParams, patches: Optional[PatchStore] = None):
         self.id: str = uuid.uuid4().hex[:12]
         self.params = params
+        self.patches = patches  # 可写补片卷；None 表示本次运行不启用补片
         self.status: str = STATUS_PENDING
         self.reason: Optional[str] = None
         self.message: str = ""
@@ -221,6 +253,8 @@ class Job:
         self.reads_issued: int = 0
         self.records: list[dict[str, Any]] = []
         self.rebuilds: list[dict[str, Any]] = []
+        self.patch_publishes: list[dict[str, Any]] = []
+        self.patch_events: list[dict[str, Any]] = []
 
     # ---- 状态迁移 ----
     def mark_running(self) -> None:
@@ -256,7 +290,9 @@ class Job:
             self.finished_at = time.time()
 
     # ---- 读片账本 ----
-    def begin_read(self, ref: ShardRef, purpose: str, delay_ms: int) -> Optional[dict[str, Any]]:
+    def begin_read(
+        self, ref: ShardRef, purpose: str, delay_ms: int, source: str
+    ) -> Optional[dict[str, Any]]:
         """登记一次即将发出的读取并占用一个次数额度。
 
         返回记录；若任务已终态或额度用尽返回 None（调用方据此失败）。
@@ -275,6 +311,8 @@ class Job:
                 "role": ref.role,
                 "role_cn": ROLE_CN.get(ref.role, ref.role),
                 "purpose": purpose,  # primary | repair
+                "source": source,    # archive | patch
+                "source_label": SOURCE_LABELS.get(source, source),
                 "delay_ms": delay_ms,
                 "status": "in_flight",
                 "duration_ms": None,
@@ -321,6 +359,23 @@ class Job:
         with self._lock:
             self.rebuilds.append(entry)
 
+    def add_patch_event(self, kind: str, ref: str, message: str, **extra: Any) -> None:
+        """记录补片发布失败/补片退回等事件（供任务页显示）。"""
+        with self._lock:
+            self.patch_events.append(
+                {
+                    "kind": kind,  # publish_failed | patch_missing | patch_read_error | patch_digest_bad
+                    "ref": ref,
+                    "message": message,
+                    "at": time.time(),
+                    **extra,
+                }
+            )
+
+    def add_patch_publish(self, entry: dict[str, Any]) -> None:
+        with self._lock:
+            self.patch_publishes.append(dict(entry))
+
     def elapsed_ms(self) -> float:
         if self.started_at is None:
             return 0.0
@@ -354,6 +409,10 @@ class Job:
                 "reads_digest_bad": bad_count,
                 "reads_late_ignored": late_count,
                 "reconstruction_count": len(rebuilds),
+                "patch_root": str(self.patches.root) if self.patches else None,
+                "patch_enabled": bool(self.patches),
+                "patch_publishes": [dict(p) for p in self.patch_publishes],
+                "patch_events": [dict(e) for e in self.patch_events],
                 "records": records,
                 "rebuilds": rebuilds,
                 "result": dict(self.result) if self.result else None,
@@ -365,8 +424,8 @@ class JobStore:
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
 
-    def create(self, params: RetrievalParams) -> Job:
-        job = Job(params)
+    def create(self, params: RetrievalParams, patches: Optional[PatchStore] = None) -> Job:
+        job = Job(params, patches)
         with self._lock:
             self._jobs[job.id] = job
         return job
@@ -390,22 +449,41 @@ class ReadOutcome:
     ok: bool
     digest: Optional[str]
     error: Optional[str] = None
+    error_kind: Optional[str] = None
 
 
 def _read_worker(
     job: Job,
     archive: Archive,
+    patches: Optional[PatchStore],
+    source: str,
     seq: int,
     ref: ShardRef,
     delay_seconds: float,
     corrupt: bool,
 ) -> ReadOutcome:
-    """在线程池中执行的单次物理读 + 摘要校验。"""
+    """在线程池中执行的单次物理读 + 摘要校验。
+
+    ``source`` 为 ``archive`` 时读只读原片；为 ``patch`` 时读已发布补片。
+    两条路径都会把读回字节对清单做 SHA-256 校验；补片额外在 PatchStore 内
+    先核对一次索引摘要（防止卷内文件被篡改）。模拟损坏对两种来源都生效。
+    """
     started = time.monotonic()
     try:
-        data = archive.read_shard(
-            ref, delay_seconds=delay_seconds, corrupt=corrupt
-        )
+        if source == SOURCE_PATCH:
+            if patches is None:
+                raise PatchError("missing_patch", f"补片卷未启用，无法读取 {ref.key}")
+            if delay_seconds and delay_seconds > 0:
+                time.sleep(delay_seconds)
+            data = patches.read(ref)
+            if corrupt:
+                buf = bytearray(data)
+                buf[len(buf) // 2] ^= 0xA5
+                data = bytes(buf)
+        else:
+            data = archive.read_shard(
+                ref, delay_seconds=delay_seconds, corrupt=corrupt
+            )
         duration_ms = (time.monotonic() - started) * 1000.0
         digest = sha256_bytes(data)
         ok = archive.verify_digest(ref, data)
@@ -418,6 +496,20 @@ def _read_worker(
             note="" if ok else "片摘要与清单不符，判定为坏片",
         )
         return ReadOutcome(seq=seq, key=ref.key, data=data, ok=ok, digest=digest)
+    except PatchError as exc:
+        duration_ms = (time.monotonic() - started) * 1000.0
+        job.finish_read(
+            seq,
+            status="error",
+            duration_ms=duration_ms,
+            digest=None,
+            digest_ok=False,
+            note=exc.message,
+        )
+        return ReadOutcome(
+            seq=seq, key=ref.key, data=None, ok=False, digest=None,
+            error=exc.message, error_kind=exc.reason,
+        )
     except Exception as exc:  # noqa: BLE001 - 任何读异常都要回传为任务失败
         duration_ms = (time.monotonic() - started) * 1000.0
         logger.exception("shard read failed: %s", ref.key)
@@ -429,7 +521,27 @@ def _read_worker(
             digest_ok=False,
             note=f"{type(exc).__name__}: {exc}",
         )
-        return ReadOutcome(seq=seq, key=ref.key, data=None, ok=False, digest=None, error=str(exc))
+        return ReadOutcome(
+            seq=seq, key=ref.key, data=None, ok=False, digest=None, error=str(exc)
+        )
+
+
+_PATCH_ERROR_KINDS = {"missing_patch", "patch_read_error", "patch_digest_bad"}
+
+
+def _pick_source(job: Job, ref: ShardRef) -> str:
+    """发读时确定片来源。
+
+    优先沿用任务开始时记录的来源；若当时没有记录（例如修复配料片），
+    则在发读时选“此刻已发布”的补片。任务开始时记为 ``archive`` 的片
+    即使中途出现补片也仍读归档（“在途取回沿用任务开始时的片来源”）。
+    """
+    pinned = job.params.shard_sources.get(ref.key)
+    if pinned is not None:
+        return pinned
+    if job.patches is not None and job.patches.has(ref):
+        return SOURCE_PATCH
+    return SOURCE_ARCHIVE
 
 
 def _issue_and_wait(
@@ -438,13 +550,27 @@ def _issue_and_wait(
     ref: ShardRef,
     purpose: str,
     deadline_mono: float,
+    *,
+    force_source: Optional[str] = None,
+    allow_patch_fallback: bool = True,
 ) -> Optional[ReadOutcome]:
     """发出一次读（占额度）并在时限内等待结果。
 
     返回 None 表示任务已被置为失败（超时/额度/终态），调用方应立即停止。
+    补片读取失败（缺片/读取错误/摘要不符）时记录补片事件，并在额度与时限
+    允许时退回归档原片重读一次（这次重读同样计数）。
     """
+    source = force_source or _pick_source(job, ref)
+    if source == SOURCE_PATCH and (job.patches is None or not job.patches.has(ref)):
+        job.add_patch_event(
+            "patch_missing",
+            ref.key,
+            f"任务选定的补片 {ref.key} 已不存在（可能已被移除），改用归档原片",
+        )
+        source = SOURCE_ARCHIVE
+
     delay_ms = job.params.delay_ms if job.params.delay_ref == ref.key else 0
-    record = job.begin_read(ref, purpose, delay_ms)
+    record = job.begin_read(ref, purpose, delay_ms, source)
     if record is None:
         if job.status == STATUS_RUNNING:
             job.fail(
@@ -466,6 +592,8 @@ def _issue_and_wait(
         _read_worker,
         job,
         archive,
+        job.patches,
+        source,
         record["seq"],
         ref,
         delay_ms / 1000.0,
@@ -484,6 +612,19 @@ def _issue_and_wait(
         return None
 
     if outcome.error is not None:
+        if source == SOURCE_PATCH and outcome.error_kind in _PATCH_ERROR_KINDS:
+            job.add_patch_event(
+                outcome.error_kind or "patch_read_error",
+                ref.key,
+                f"补片 {ref.key} 不可用（{outcome.error}），退回归档原片重读",
+                seq=record["seq"],
+            )
+            if allow_patch_fallback and job.status == STATUS_RUNNING:
+                return _issue_and_wait(
+                    job, archive, ref, purpose, deadline_mono,
+                    force_source=SOURCE_ARCHIVE, allow_patch_fallback=False,
+                )
+            return None
         job.fail("read_error", f"读取 {ref.key} 失败：{outcome.error}")
         return None
     return outcome
@@ -544,11 +685,50 @@ def _repair_stripe(
         }
     )
     if not digest_ok:
+        job.add_patch_event(
+            "verify_failed",
+            missing_ref.key,
+            f"XOR 重建片 {missing_ref.key} 的摘要 {digest[:16]}… 与清单不符，未发布",
+            seq=len(job.rebuilds),
+        )
         job.fail(
             "verify_failed",
             f"XOR 重建片 {missing_ref.key} 的摘要 {digest[:16]}… 与清单不符",
         )
         return None
+
+    # 重建片验过摘要后，原子发布到独立可写补片卷；发布失败不使本任务失败，
+    # 但必须记录原因，并保留此前已发布的补片。
+    if job.patches is not None:
+        try:
+            entry = job.patches.publish(
+                missing_ref,
+                rebuilt,
+                expected_sha256=expected,
+                source_refs=[other_ref.key, parity_ref.key],
+                job_id=job.id,
+                archive_root=str(archive.root),
+            )
+            job.add_patch_publish(entry)
+        except PatchError as exc:
+            job.add_patch_event(
+                "publish_failed",
+                missing_ref.key,
+                f"重建片 {missing_ref.key} 验证通过但发布失败：{exc.message}；"
+                "此前已发布的补片保留，本次结果仍可交付",
+                seq=len(job.rebuilds),
+            )
+            logger.warning("job %s 发布补片 %s 失败: %s", job.id, missing_ref.key, exc.message)
+        except Exception as exc:  # noqa: BLE001 - 发布任何异常都只记录，不影响取回
+            job.add_patch_event(
+                "publish_failed",
+                missing_ref.key,
+                f"重建片 {missing_ref.key} 发布异常：{type(exc).__name__}: {exc}；"
+                "此前已发布的补片保留",
+                seq=len(job.rebuilds),
+            )
+            logger.exception("job %s 发布补片异常", job.id)
+
     logger.info("job %s rebuilt %s successfully", job.id, missing_ref.key)
     return rebuilt
 

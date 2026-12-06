@@ -14,13 +14,19 @@ from flask import Flask, Response, jsonify, render_template, request, redirect, 
 
 from .archive_builder import ensure_archive
 from .engine import JobStore, RetrievalParams, run_job
+from .patches import PatchStore
+from .repair import list_stripes, patch_stripe
 from .storage import ROLE_CN, Archive, ShardRef
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_ARCHIVE_DIR = Path(os.environ.get("ARCHIVE_DIR", str(BASE_DIR / "archive")))
+DEFAULT_PATCH_DIR = Path(os.environ.get("PATCH_DIR", str(BASE_DIR / "patch")))
 
 
-def create_app(archive_dir: str | Path | None = None) -> Flask:
+def create_app(
+    archive_dir: str | Path | None = None,
+    patch_dir: str | Path | None = None,
+) -> Flask:
     app = Flask(__name__)
     app.json.ensure_ascii = False
 
@@ -33,9 +39,11 @@ def create_app(archive_dir: str | Path | None = None) -> Flask:
     root = Path(archive_dir) if archive_dir is not None else DEFAULT_ARCHIVE_DIR
     ensure_archive(root)
     archive = Archive(root)
+    patches = PatchStore(Path(patch_dir) if patch_dir is not None else DEFAULT_PATCH_DIR)
     jobs = JobStore()
 
     app.extensions["cold_archive"] = archive
+    app.extensions["cold_patches"] = patches
     app.extensions["cold_jobs"] = jobs
 
     def stripe_rows() -> list[dict[str, Any]]:
@@ -73,6 +81,8 @@ def create_app(archive_dir: str | Path | None = None) -> Flask:
             video_size=archive.video_size,
             stripe_count=archive.stripe_count,
             shard_count=len(archive.shards),
+            patch_root=str(patches.root),
+            patch_count=len(patches.listing()),
         )
 
     @app.get("/api/archive")
@@ -109,11 +119,62 @@ def create_app(archive_dir: str | Path | None = None) -> Flask:
             "archive.html",
             archive=archive,
             stripe_rows=stripe_rows(),
+            stripe_states=list_stripes(archive, patches),
+            patches_listing=patches.listing(),
+            patch_root=str(patches.root),
+            patch_writable=patches.ready,
+            patch_message=request.args.get("patch_message"),
+            patch_status=request.args.get("patch_status"),
+        )
+
+    # ---------- 补片（归档页入口 / API） ----------
+    def _patch_result(stripe: int) -> dict[str, Any]:
+        try:
+            return patch_stripe(archive, patches, stripe)
+        except ValueError as exc:
+            return {"stripe": stripe, "status": "invalid_stripe", "reason": str(exc)}
+
+    def _patch_http_status(result: dict[str, Any]) -> int:
+        return {
+            "patched": 200,
+            "already_ok": 200,
+            "invalid_stripe": 404,
+            "unrepairable": 409,
+            "publish_failed": 507,
+            "verify_failed": 500,
+        }.get(str(result.get("status")), 500)
+
+    @app.post("/stripes/<int:stripe>/patch")
+    def stripe_patch_form(stripe: int) -> Any:
+        result = _patch_result(stripe)
+        return redirect(
+            url_for(
+                "archive_page",
+                patch_status=result.get("status"),
+                patch_message=result.get("reason"),
+            ),
+            code=303,
+        )
+
+    @app.post("/api/stripes/<int:stripe>/patch")
+    def stripe_patch_api(stripe: int) -> Any:
+        result = _patch_result(stripe)
+        return jsonify(result), _patch_http_status(result)
+
+    @app.get("/api/patches")
+    def api_patches() -> Any:
+        return jsonify(
+            ok=True,
+            patch_root=str(patches.root),
+            writable=patches.ready,
+            count=len(patches.listing()),
+            patches=patches.listing(),
+            stripes=list_stripes(archive, patches),
         )
 
     # ---------- 创建任务 ----------
     def _spawn(params: RetrievalParams) -> Any:
-        job = jobs.create(params)
+        job = jobs.create(params, patches)
         thread = threading.Thread(
             target=run_job,
             args=(job, archive),
@@ -129,7 +190,7 @@ def create_app(archive_dir: str | Path | None = None) -> Flask:
         if payload is None:
             payload = request.form.to_dict()
         try:
-            params = RetrievalParams.from_mapping(payload, archive)
+            params = RetrievalParams.from_mapping(payload, archive, patches)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         job = _spawn(params)
@@ -147,7 +208,7 @@ def create_app(archive_dir: str | Path | None = None) -> Flask:
     @app.post("/submit")
     def submit_form() -> Any:
         try:
-            params = RetrievalParams.from_mapping(request.form, archive)
+            params = RetrievalParams.from_mapping(request.form, archive, patches)
         except ValueError as exc:
             return (
                 render_template(

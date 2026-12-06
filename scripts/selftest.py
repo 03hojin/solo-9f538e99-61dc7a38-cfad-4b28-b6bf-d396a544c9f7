@@ -12,6 +12,11 @@
   D. 时限 + 迟到片：条带 7 data0 延迟 2s、时限 1s -> failed/timeout；
      等迟到读回填后，任务仍 failed、下载仍 409、读片数不再增加。
   E. 参数校验：非法区间 POST /api/jobs 返回 400。
+  F. 补片入口：条带 5（单片异常）重建并发布；条带 8（两片异常）报告原因不发布；
+     新取回直接读已发布补片、照常计次与验摘要；不可补条带取回明确失败。
+
+注意：F 场景依赖镜像构建期放置的坏片样例（``app.seed_faults``）；本地裸跑请先执行
+``python3 -m app.seed_faults --root archive``。重复运行 F3 会幂等返回 already_ok。
 
 用法：
     python3 scripts/selftest.py [BASE_URL]
@@ -25,6 +30,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Optional
 
@@ -46,17 +52,31 @@ def check(name: str, cond: bool, detail: str = "") -> None:
         print(f"  [FAIL] {name} -- {detail}")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, hdrs, newurl):  # noqa: ANN001
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def http_request(method: str, path: str, body: Optional[dict[str, Any]] = None,
-                 timeout: float = 15.0) -> tuple[int, dict[str, str], bytes]:
+                 timeout: float = 15.0, follow: bool = True,
+                 form: bool = False) -> tuple[int, dict[str, str], bytes]:
     url = BASE + path
     data = None
     headers = {"Accept": "application/json"}
     if body is not None:
-        data = json.dumps(body).encode("utf-8")
-        headers["Content-Type"] = "application/json"
+        if form:
+            data = urllib.parse.urlencode(body).encode("utf-8")
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        else:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    opener = urllib.request.urlopen if follow else _NO_REDIRECT_OPENER.open
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener(req, timeout=timeout) as resp:
             return resp.status, dict(resp.headers), resp.read()
     except urllib.error.HTTPError as exc:
         return exc.code, dict(exc.headers or {}), exc.read()
@@ -91,6 +111,10 @@ def wait_job(job_id: str, timeout_s: float = 30.0,
             return job
         time.sleep(0.2)
     raise AssertionError(f"任务 {job_id} 在 {timeout_s}s 内未终态，最后状态: {json.dumps(last, ensure_ascii=False)[:800]}")
+
+
+def patch_stripe(stripe: int) -> tuple[int, Any]:
+    return json_request("POST", f"/api/stripes/{stripe}/patch")
 
 
 def download(job_id: str) -> tuple[int, bytes, dict[str, str]]:
@@ -135,6 +159,105 @@ def main() -> int:
     status, _h, arch_html = http_request("GET", "/archive")
     check("GET /archive 摘要页 -> 200 且含 manifest 摘要",
           status == 200 and b"SHA-256" in arch_html, f"status={status}")
+
+    # ---- F. 补片入口 + 从补片取回（依赖镜像构建期两个坏片样例） ----
+    print("\n[F] 条带补片入口与“读补片”取回（依赖构建期坏片样例）")
+    status, patches_info = json_request("GET", "/api/patches")
+    check("F0 GET /api/patches -> 200 且含条带核对状态",
+          status == 200 and patches_info.get("ok") is True
+          and len(patches_info.get("stripes", [])) == N,
+          f"status={status} body={str(patches_info)[:300]}")
+    stripe_state = {s["stripe"]: s for s in patches_info.get("stripes", [])}
+    if "5:data0" not in {p["key"] for p in patches_info.get("patches", [])}:
+        check("F1 可补样例：条带 5 恰好 1 片异常",
+              stripe_state[5]["anomalies"] == ["5:data0"],
+              f"stripe5={stripe_state.get(5)}")
+    else:
+        check("F1 可补样例已由补片覆盖（重复运行自测）",
+              stripe_state[5]["anomalies"] == []
+              and stripe_state[5]["published_patches"] == ["5:data0"],
+              f"stripe5={stripe_state.get(5)}")
+    check("F2 不可补样例：条带 8 有 2 片异常",
+          len(stripe_state[8]["anomalies"]) == 2,
+          f"stripe8={stripe_state.get(8)}")
+
+    # 重复运行自测时补片卷可能已有 5:data0：记录已发布状态，补片入口仍应幂等。
+    before = {p["key"] for p in patches_info.get("patches", [])}
+    pub_status, pub = patch_stripe(5)
+    if "5:data0" not in before:
+        check("F3 对条带 5 补片 -> 200 patched",
+              pub_status == 200 and pub.get("status") == "patched",
+              f"status={pub_status} body={str(pub)[:400]}")
+        published = pub.get("published") or {}
+        check("F4 重建片摘要 == 清单摘要且已发布",
+              published.get("sha256") == shards["5:data0"]["sha256"]
+              and pub.get("rebuilt", {}).get("digest_ok") is True
+              and str(published.get("file", "")).startswith("blobs/"),
+              f"published={published} rebuilt={pub.get('rebuilt')}")
+    else:
+        check("F3 重复运行：条带 5 已由补片覆盖，补片入口幂等返回 already_ok",
+              pub_status == 200 and pub.get("status") == "already_ok",
+              f"status={pub_status} body={str(pub)[:300]}")
+        entry = next(p for p in patches_info["patches"] if p["key"] == "5:data0")
+        check("F4 既有补片摘要 == 清单摘要",
+              entry["sha256"] == shards["5:data0"]["sha256"], f"entry={entry}")
+    # 归档卷上 5:data0 仍是坏片（本台不写归档），补片只在独立卷中
+    status, _h, archive_html = http_request("GET", "/archive")
+    check("F5 归档页 200 且含补片卷区块",
+          status == 200 and "补片卷" in archive_html.decode("utf-8", "replace"),
+          f"status={status}")
+    bad_status, bad = patch_stripe(8)
+    check("F6 对两片异常的条带 8 补片 -> 409 unrepairable 且不发布",
+          bad_status == 409 and bad.get("status") == "unrepairable"
+          and "2 片异常" in (bad.get("reason") or ""),
+          f"status={bad_status} body={str(bad)[:400]}")
+
+    # 从已发布补片发起新取回（条带 5 data0 区间）
+    f_start, f_end = 5 * S, 5 * S + K
+    jid_f = create_job({"start": f_start, "end": f_end, "time_limit": 5, "max_reads": 4})
+    job_f = wait_job(jid_f, timeout_s=20)
+    check("F7 新取回 ready（直接读已发布补片）",
+          job_f["status"] == "ready",
+          f"status={job_f['status']} msg={job_f.get('message')}")
+    recs_f = job_f.get("records") or []
+    check("F8 首读来源为补片、照常计次并验摘要",
+          len(recs_f) == 1 and recs_f[0]["ref"] == "5:data0"
+          and recs_f[0].get("source") == "patch"
+          and recs_f[0]["status"] == "ok" and recs_f[0]["digest_ok"] is True
+          and job_f["reads_issued"] == 1,
+          f"records={json.dumps(recs_f, ensure_ascii=False)[:500]}")
+    status, pinfo_after = json_request("GET", "/api/patches")
+    check("F9 补片卷索引含 5:data0，条带 5 已无异常",
+          "5:data0" in {p["key"] for p in pinfo_after.get("patches", [])}
+          and {s["stripe"]: s for s in pinfo_after["stripes"]}[5]["anomalies"] == [],
+          f"patches={pinfo_after.get('patches')}")
+    dl_status_f, dl_f, _ = download(jid_f)
+    check("F10 下载 200；字节 SHA-256 == 清单中 5:data0 摘要",
+          dl_status_f == 200 and sha256_hex(dl_f) == shards["5:data0"]["sha256"],
+          f"status={dl_status_f} sha={sha256_hex(dl_f)[:16]}")
+
+    # 不可补样例直接取回：归档两片都坏、无补片 -> 明确失败原因
+    g_start, g_end = 8 * S, 8 * S + K
+    jid_g = create_job({"start": g_start, "end": g_end, "time_limit": 5, "max_reads": 6})
+    job_g = wait_job(jid_g, timeout_s=20)
+    check("F11 两片异常的条带取回 -> failed/unrecoverable",
+          job_g["status"] == "failed" and job_g["reason"] == "unrecoverable"
+          and "8:data1" in (job_g.get("message") or ""),
+          f"status={job_g['status']} reason={job_g.get('reason')} msg={job_g.get('message')}")
+    dl_status_g, _b, _h = download(jid_g)
+    check("F12 不可补任务下载 -> 409", dl_status_g == 409, f"status={dl_status_g}")
+
+    # 归档页补片表单入口（POST /stripes/<n>/patch -> 303）
+    status, headers, _body = http_request(
+        "POST", "/api/stripes/0/patch", body={})
+    check("F13 健康条带补片 -> 200 already_ok（不发布）",
+          status == 200 and json.loads(_body.decode("utf-8")).get("status") == "already_ok",
+          f"status={status} body={_body[:200]!r}")
+    status, headers, body = http_request(
+        "POST", "/stripes/8/patch", body={}, follow=False, form=True)
+    check("F14 归档页表单补片不可补条带 -> 303 跳回并带原因",
+          status in (303, 302) and "patch_status=unrepairable" in headers.get("Location", ""),
+          f"status={status} loc={headers.get('Location')}")
 
     # ---- A. 跨条带读取 ----
     print("\n[A] 跨条带读取（默认预设区间，期望 6 个原片读取）")

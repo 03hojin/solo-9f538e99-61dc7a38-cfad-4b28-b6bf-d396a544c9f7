@@ -6,7 +6,8 @@ FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
-    ARCHIVE_DIR=/app/archive
+    ARCHIVE_DIR=/app/archive \
+    PATCH_DIR=/app/patch
 
 WORKDIR /app
 
@@ -19,10 +20,19 @@ COPY app /app/app
 COPY scripts/build_archive.py /app/scripts/build_archive.py
 
 # 生成只读样例归档：12 条带 × (2 数据片 + 1 XOR 校验片)，片长 64 KiB
+# 另按 SEED_FAULTS 放置两个坏片样例（只在镜像构建期写一次，之后归档只读）：
+#   * 条带 5 data0 摘要不符 -> 归档页可补片（单片异常）；
+#   * 条带 8 data0 与 data1 均不符 -> 无法补片（两片异常）。
+# 补片卷 /app/patch 独立于归档，运行期唯一可写目录。
+ARG SEED_FAULTS=1
 RUN python -m app.archive_builder --root /app/archive \
+    && if [ "$SEED_FAULTS" = "1" ]; then \
+         python -m app.seed_faults --root /app/archive; \
+       fi \
+    && mkdir -p /app/patch \
     && chmod -R a+rX /app/archive \
     && useradd --system --uid 10001 appuser \
-    && chown -R appuser:appuser /app
+    && chown -R appuser:appuser /app /app/patch
 
 USER appuser
 

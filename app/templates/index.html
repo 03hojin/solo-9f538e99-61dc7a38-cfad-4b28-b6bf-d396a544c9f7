@@ -49,6 +49,8 @@
                   data-preset="quota">限额失败（上限 2）</button>
           <button type="button" class="btn btn-ghost btn-sm"
                   data-preset="late">超时 + 迟到片</button>
+          <button type="button" class="btn btn-ghost btn-sm"
+                  data-preset="patch">从已发布补片读（条带5）</button>
         </div>
       </fieldset>
 
@@ -102,6 +104,11 @@
             </select>
           </label>
         </div>
+        <p class="hint">
+          片来源在任务开始时固定：区间覆盖的数据片若已在
+          <a href="{{ url_for('archive_page') }}">补片卷</a>发布，就直接读补片（照常计次、验摘要）；
+          其余读归档原片。修复配料片在发读时若已有补片也可选补片。
+        </p>
       </fieldset>
 
       <div class="form-actions">

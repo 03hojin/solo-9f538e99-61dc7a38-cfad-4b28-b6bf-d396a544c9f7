@@ -4,13 +4,33 @@
 <section class="hero">
   <h1>条带归档与各片摘要</h1>
   <p class="muted">
-    归档目录 <code>{{ archive.root }}</code>；录像
+    归档目录 <code>{{ archive.root }}</code>（只读）；录像
     <code>{{ archive.video_path.name }}</code>（{{ archive.video_size }} 字节）。
     每条带一行：data0、data1 为两份数据片，parity 为 <code>data0 XOR data1</code> 校验片。
-    所有文件落盘后只读，摘要记录于 <code>manifest.json</code>。
+    所有归档文件落盘后只读，摘要记录于 <code>manifest.json</code>。
   </p>
   <p class="mono small">录像 SHA-256：{{ archive.manifest.video_sha256 }}</p>
+  <p class="muted">
+    补片卷 <code>{{ patch_root }}</code>（独立可写{{ '，当前可写' if patch_writable else '，当前不可写' }}）。
+    补片入口会按清单摘要核对盘上三片：<b>只有一片</b>缺失或摘要不符时，才用另两片
+    XOR 重建；重建片验过摘要才发布到补片卷，原归档保持只读。两片及以上异常会报告原因、
+    不发布；已发布的补片在后续失败时保持原样。
+  </p>
 </section>
+
+{% if patch_message %}
+  {% if patch_status == 'patched' %}
+  <div class="alert alert-ok" role="status"><b>补片成功：</b>{{ patch_message }}</div>
+  {% elif patch_status == 'already_ok' %}
+  <div class="alert alert-warn" role="status"><b>无需补片：</b>{{ patch_message }}</div>
+  {% elif patch_status == 'invalid_stripe' %}
+  <div class="alert alert-error" role="alert"><b>条带无效：</b>{{ patch_message }}</div>
+  {% elif patch_status == 'publish_failed' %}
+  <div class="alert alert-error" role="alert"><b>补片写入失败：</b>{{ patch_message }}</div>
+  {% else %}
+  <div class="alert alert-error" role="alert"><b>无法补片：</b>{{ patch_message }}</div>
+  {% endif %}
+{% endif %}
 
 <section class="card">
   <div class="table-wrap digest-table">
@@ -20,32 +40,102 @@
           <th>条带</th>
           <th>片角色</th>
           <th>文件</th>
-          <th>片内/录像偏移</th>
+          <th>盘上摘要核对</th>
+          <th>已发布补片</th>
           <th>大小</th>
-          <th>SHA-256 摘要</th>
+          <th>SHA-256 摘要（清单）</th>
         </tr>
       </thead>
       <tbody>
-      {% for row in stripe_rows %}
-        {% for item in row.shards %}
-        <tr class="{{ 'row-parity' if item.ref.role == 'parity' else '' }}">
+      {% for state in stripe_states %}
+        {% for item in state.shards %}
+        <tr class="{{ 'row-parity' if item.role == 'parity' else '' }}">
           {% if loop.first %}
           <td rowspan="3" class="stripe-cell">
-            <b>条带 {{ '%02d'|format(row.index) }}</b><br>
-            <span class="muted mono">[{{ row.start_offset }}, {{ row.end_offset }})</span>
+            <b>条带 {{ '%02d'|format(state.stripe) }}</b><br>
+            <span class="muted mono">
+              [{{ archive.stripe_size * state.stripe }}, {{ [archive.video_size, archive.stripe_size * (state.stripe + 1)]|min }})
+            </span>
+            <div class="stripe-actions">
+              {% if state.anomaly_count == 0 %}
+                <form method="post" action="{{ url_for('stripe_patch_form', stripe=state.stripe) }}">
+                  <button class="btn btn-ghost btn-sm" type="submit"
+                          title="三片摘要一致，仍可重新核对">核对三片</button>
+                </form>
+              {% else %}
+                <form method="post" action="{{ url_for('stripe_patch_form', stripe=state.stripe) }}">
+                  <button class="btn {{ 'btn-primary' if state.anomaly_count == 1 else 'btn-ghost' }} btn-sm"
+                          type="submit">
+                    {{ '补片（1 片异常）' if state.anomaly_count == 1 else '异常 ' ~ state.anomaly_count ~ ' 片 · 尝试补片' }}
+                  </button>
+                </form>
+              {% endif %}
+              {% if state.anomaly_count > 1 %}
+                <div class="muted small">超出单片纠错能力，提交只会报告原因</div>
+              {% elif state.anomaly_count == 1 %}
+                <div class="muted small">异常片：<span class="mono">{{ state.anomalies[0] }}</span></div>
+              {% endif %}
+            </div>
           </td>
           {% endif %}
-          <td><span class="tag {{ 'tag-info' if item.ref.role == 'parity' else 'tag-data' }}">{{ item.role_cn }}</span>
-              <span class="muted mono">{{ item.ref.role }}</span></td>
-          <td class="mono small">{{ item.meta.file }}</td>
-          <td class="mono num">{{ item.meta.offset_in_video }}</td>
-          <td class="num">{{ item.meta.size }}</td>
-          <td class="mono digest" title="{{ item.meta.sha256 }}">{{ item.meta.sha256[:24] }}…</td>
+          <td><span class="tag {{ 'tag-info' if item.role == 'parity' else 'tag-data' }}">{{ item.role_cn }}</span>
+              <span class="muted mono">{{ item.role }}</span></td>
+          <td class="mono small">{{ item.file }}</td>
+          <td>
+            {% if item.status == 'ok' %}
+              <span class="tag tag-ok">{{ item.status_label }}</span>
+            {% elif item.status == 'missing' %}
+              <span class="tag tag-bad">{{ item.status_label }}</span>
+            {% elif item.status == 'digest_mismatch' %}
+              <span class="tag tag-bad">{{ item.status_label }}</span>
+            {% else %}
+              <span class="tag tag-info">{{ item.status_label }}</span>
+            {% endif %}
+            {% if item.actual_sha256 and item.actual_sha256 != item.expected_sha256 %}
+              <br><span class="mono small muted">实际 {{ item.actual_sha256[:16] }}…</span>
+            {% endif %}
+            {% if item.note %}<br><span class="small muted">{{ item.note }}</span>{% endif %}
+          </td>
+          <td>
+            {% if item.patch %}
+              <span class="tag tag-info">已发布</span>
+              <br><span class="mono small muted">{{ item.patch.sha256[:16] }}…</span>
+            {% else %}
+              <span class="muted small">—</span>
+            {% endif %}
+          </td>
+          <td class="num">{{ item.size }}</td>
+          <td class="mono digest" title="{{ item.expected_sha256 }}">{{ item.expected_sha256[:24] }}…</td>
         </tr>
         {% endfor %}
       {% endfor %}
       </tbody>
     </table>
   </div>
+</section>
+
+<section class="card">
+  <h2>补片卷（可写，独立于只读归档）</h2>
+  {% if patches_listing %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>片</th><th>文件</th><th>大小</th><th>SHA-256</th><th>重建来源</th><th>发布时间</th></tr></thead>
+      <tbody>
+      {% for p in patches_listing %}
+        <tr>
+          <td><code>{{ p.key }}</code><br><span class="muted small">{{ p.role_cn }}</span></td>
+          <td class="mono small break">{{ p.file }}</td>
+          <td class="num">{{ p.size }}</td>
+          <td class="mono small" title="{{ p.sha256 }}">{{ p.sha256[:20] }}…</td>
+          <td class="mono small">{{ p.method }}</td>
+          <td class="small muted">{{ p.published_at | timestamp }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">补片卷目前为空。上面某条带出现恰好一片异常时，点该行的“补片”按钮即可重建并发布。</p>
+  {% endif %}
 </section>
 {% endblock %}

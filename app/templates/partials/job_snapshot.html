@@ -4,10 +4,15 @@
 <div class="alert alert-error"><b>{{ j.reason_label or j.reason }}：</b>{{ j.message }}</div>
 {% elif j.status == 'ready' and j.result and j.result.match_source %}
 <div class="alert alert-ok"><b>取回完成：</b>区间 {{ j.params.start }}–{{ j.params.end }} 字节
-  （{{ j.result.length }} B）已在时限内取齐，原片与重建片摘要全部通过，组装结果与原片一致。</div>
+  （{{ j.result.length }} B）已在时限内取齐，所读片与重建片摘要全部通过，组装结果与原片一致。</div>
 {% else %}
 <div class="alert alert-warn">任务{{ '运行中' if j.status == 'running' else '排队中' }}：本页每 0.6s 自动刷新；
   超时或失败后迟到的片不会改变结果。</div>
+{% endif %}
+
+{% if j.patch_events %}
+<div class="alert alert-warn"><b>补片相关事件（已发布的补片保留）：</b>
+  {% for e in j.patch_events %}<div class="small">{{ e.ref }} · {{ e.message }}</div>{% endfor %}</div>
 {% endif %}
 
 <div class="card">
@@ -18,6 +23,8 @@
     <span class="chip">读片上限 <b>{{ j.params.max_reads }}</b></span>
     {% if j.params.delay_ref and j.params.delay_ms %}<span class="chip">延迟片 <b>{{ j.params.delay_ref }}</b> +{{ j.params.delay_ms }}ms</span>{% endif %}
     {% if j.params.corrupt_ref %}<span class="chip">损坏片 <b>{{ j.params.corrupt_ref }}</b></span>{% endif %}
+    {% if j.params.shard_sources %}<span class="chip">片来源 <b>{{ j.params.shard_sources|length }} 片取自补片</b>（任务开始时固定）</span>{% endif %}
+    {% if j.patch_publishes %}<span class="chip">本次新发布补片 <b>{{ j.patch_publishes|length }}</b></span>{% endif %}
   </div>
 </div>
 
@@ -56,13 +63,15 @@
 
 <div class="section-title"><h3>实发读片账本（{{ j.reads_issued }} 次）</h3></div>
 <div class="card"><div class="table-wrap"><table class="table">
-  <thead><tr><th>#</th><th>片</th><th>用途</th><th>状态</th><th>耗时</th><th>摘要</th><th>SHA-256</th><th>备注</th></tr></thead>
+  <thead><tr><th>#</th><th>片</th><th>用途</th><th>来源</th><th>状态</th><th>耗时</th><th>摘要</th><th>SHA-256</th><th>备注</th></tr></thead>
   <tbody>
   {% for r in j.records %}
     <tr>
       <td class="num">{{ r.seq }}</td>
       <td><code>{{ r.ref }}</code><br><span class="muted small">{{ r.role_cn }}</span></td>
       <td>{{ '修复读取' if r.purpose == 'repair' else '原片读取' }}</td>
+      <td>{% if r.source == 'patch' %}<span class="tag tag-info">补片</span>
+          {% else %}<span class="tag tag-data">归档原片</span>{% endif %}</td>
       <td>
         {% if r.late_ignored or r.status == 'late_ignored' %}<span class="tag tag-late">迟到·已丢弃</span>
         {% elif r.status == 'ok' %}<span class="tag tag-ok">{{ '摘要通过' if r.digest_ok else '摘要不符' }}</span>
@@ -77,10 +86,28 @@
       <td class="small muted">{{ r.note }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="8" class="muted">尚无读取发出。</td></tr>
+    <tr><td colspan="9" class="muted">尚无读取发出。</td></tr>
   {% endfor %}
   </tbody>
 </table></div></div>
+
+{% if j.patch_publishes %}
+<div class="section-title"><h3>已发布补片（{{ j.patch_publishes|length }}）</h3></div>
+<div class="card"><div class="table-wrap"><table class="table">
+  <thead><tr><th>片</th><th>重建公式</th><th>SHA-256</th><th>发布到</th><th>发布时间</th></tr></thead>
+  <tbody>
+  {% for pub in j.patch_publishes %}
+    <tr>
+      <td><code>{{ pub.key }}</code></td>
+      <td class="mono small">{{ pub.method }}</td>
+      <td class="mono small" title="{{ pub.sha256 }}">{{ pub.sha256[:20] }}…</td>
+      <td class="mono small break">{{ pub.file }}</td>
+      <td class="small muted">{{ pub.published_at | timestamp }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table></div></div>
+{% endif %}
 
 {% if j.rebuilds %}
 <div class="section-title"><h3>XOR 重建记录（{{ j.rebuilds|length }}）</h3></div>

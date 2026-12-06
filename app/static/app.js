@@ -23,6 +23,12 @@
     late: {
       start: "917504", end: "983040", time_limit: "1", max_reads: "4",
       delay_ref: "7:data0", delay_ms: "2000", corrupt_ref: ""
+    },
+    // 补片来源：取条带 5 data0。归档里该片是坏片样例；若已在归档页补片，
+    // 取回直接读已发布补片（1 读）；若未补片，读坏原片后 XOR 重建并自动发布。
+    patch: {
+      start: "655360", end: "720896", time_limit: "5", max_reads: "4",
+      delay_ref: "", delay_ms: "0", corrupt_ref: ""
     }
   };
 

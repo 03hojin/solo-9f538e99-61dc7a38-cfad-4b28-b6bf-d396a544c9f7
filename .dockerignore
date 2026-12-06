@@ -11,3 +11,4 @@ var/
 *.md
 tests/
 scripts/selftest.py
+patch/
